@@ -122,7 +122,8 @@ export async function processSingleDocument(doc, options) {
           warnings.push("OCR output flagged as likely hallucination — please review");
           reviewReasons.push(`Name field "${reg.label}" OCR output flagged for review`);
         } else {
-          normalised = normaliseNamePart(rawOcr);
+          const singleWord = isComb && (reg.label === "first_name" || reg.order === 1);
+          normalised = normaliseNamePart(rawOcr, { singleWord });
         }
       }
 

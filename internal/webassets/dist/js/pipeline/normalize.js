@@ -57,7 +57,7 @@ export function predictCommonName(name) {
  * Normalise a single handwritten name field.
  * Strips placeholder dashes (e.g., "- - - - -" written in an empty Middle Name row).
  */
-export function normaliseNamePart(raw) {
+export function normaliseNamePart(raw, options = {}) {
   if (!raw) return "";
   let s = String(raw)
     .replace(/[\r\n\t]+/g, " ")
@@ -74,6 +74,9 @@ export function normaliseNamePart(raw) {
   // TrOCR sometimes inserts dots between spaced comb-box letters (e.g. "m. U.H.A.M.M.M.A.D.D.")
   if ((s.match(/\./g) || []).length >= 2) {
     s = s.replace(/\.\s+/g, " ").replace(/\./g, "").replace(/\s+/g, " ").trim();
+  }
+  if (options.singleWord) {
+    s = s.replace(/\s+/g, "");
   }
   // Title-case each word (and hyphenated sub-parts): first letter uppercase, rest lowercase
   s = s
