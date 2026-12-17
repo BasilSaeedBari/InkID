@@ -9,7 +9,7 @@ import (
 
 func TestServerStaticAndPrivacyGuarantees(t *testing.T) {
 	mockFS := fstest.MapFS{
-		"index.html": &fstest.MapFile{Data: []byte("<!doctype html><title>PaperSort</title>")},
+		"index.html": &fstest.MapFile{Data: []byte("<!doctype html><title>InkID</title>")},
 		"styles/app.css": &fstest.MapFile{Data: []byte("body { margin: 0; }")},
 	}
 

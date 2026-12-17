@@ -9,7 +9,7 @@ import (
 	"strings"
 )
 
-// Config configures the PaperSort static HTTP server.
+// Config configures the InkID static HTTP server.
 // By design, there are NO upload, OCR, or PDF-processing endpoints.
 type Config struct {
 	StaticFS  http.FileSystem
@@ -35,7 +35,7 @@ func NewHandler(cfg Config) http.Handler {
 		w.Header().Set("Cache-Control", "no-store")
 		_ = json.NewEncoder(w).Encode(map[string]string{
 			"status":  "ok",
-			"service": "papersort",
+			"service": "inkid",
 			"mode":    "client-side-only",
 		})
 	})
@@ -54,7 +54,7 @@ func NewHandler(cfg Config) http.Handler {
 
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
-			http.Error(w, "method not allowed: PaperSort is a static client-side app and accepts no uploads", http.StatusMethodNotAllowed)
+			http.Error(w, "method not allowed: InkID is a static client-side app and accepts no uploads", http.StatusMethodNotAllowed)
 			return
 		}
 

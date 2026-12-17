@@ -65,6 +65,61 @@ function nccAt(searchGray, sw, patch, pw, ph, ox, oy) {
   return num / denom;
 }
 
+function searchAnchorAtScale(pageCanvas, anchorRegion, patch, scale) {
+  const baseScale = patch.width / Math.max(1, anchorRegion.rect.width * pageCanvas.width);
+  const workScale = baseScale / scale;
+  const workW = Math.max(120, Math.round(pageCanvas.width * workScale));
+  const workH = Math.max(160, Math.round(pageCanvas.height * workScale));
+  const workGray = downsampleGray(pageCanvas, workW, workH);
+
+  const expectedX = Math.round(anchorRegion.rect.x * scale * workW);
+  const expectedY = Math.round(anchorRegion.rect.y * scale * workH);
+  const searchMarginX = Math.round(workW * 0.08);
+  const searchMarginY = Math.round(workH * 0.08);
+
+  const minX = Math.max(0, expectedX - searchMarginX);
+  const maxX = Math.min(workW - patch.width, expectedX + searchMarginX);
+  const minY = Math.max(0, expectedY - searchMarginY);
+  const maxY = Math.min(workH - patch.height, expectedY + searchMarginY);
+
+  let bestScore = -1;
+  let bestX = expectedX;
+  let bestY = expectedY;
+
+  for (let y = minY; y <= maxY; y += 2) {
+    for (let x = minX; x <= maxX; x += 2) {
+      const s = nccAt(workGray, workW, patch.data, patch.width, patch.height, x, y);
+      if (s > bestScore) {
+        bestScore = s;
+        bestX = x;
+        bestY = y;
+      }
+    }
+  }
+
+  const rMinX = Math.max(minX, bestX - 2);
+  const rMaxX = Math.min(maxX, bestX + 2);
+  const rMinY = Math.max(minY, bestY - 2);
+  const rMaxY = Math.min(maxY, bestY + 2);
+  for (let y = rMinY; y <= rMaxY; y++) {
+    for (let x = rMinX; x <= rMaxX; x++) {
+      const s = nccAt(workGray, workW, patch.data, patch.width, patch.height, x, y);
+      if (s > bestScore) {
+        bestScore = s;
+        bestX = x;
+        bestY = y;
+      }
+    }
+  }
+
+  return {
+    scale,
+    score: bestScore,
+    dx: bestX / workW - anchorRegion.rect.x * scale,
+    dy: bestY / workH - anchorRegion.rect.y * scale,
+  };
+}
+
 /**
  * Align an incoming rendered PDF page to a template using its printed anchor patch.
  * Searches a bounded neighbourhood (+/- 8% page width/height) and small scale factors (0.92..1.06).
@@ -93,66 +148,28 @@ export function alignPageToTemplate(pageCanvas, template, minScore = 0.45) {
     };
   }
 
-  // Work at a fast downsampled resolution where the expected anchor width equals patch.width
-  const baseScale = patch.width / Math.max(1, anchorRegion.rect.width * pageCanvas.width);
-  const workW = Math.max(120, Math.round(pageCanvas.width * baseScale));
-  const workH = Math.max(160, Math.round(pageCanvas.height * baseScale));
-  const workGray = downsampleGray(pageCanvas, workW, workH);
+  let best = searchAnchorAtScale(pageCanvas, anchorRegion, patch, 1.0);
+  const scalesToTest =
+    best.score >= 0.85
+      ? [0.98, 1.02]
+      : [0.92, 0.94, 0.96, 0.98, 1.02, 1.04, 1.06];
 
-  const expectedX = Math.round(anchorRegion.rect.x * workW);
-  const expectedY = Math.round(anchorRegion.rect.y * workH);
-  const searchMarginX = Math.round(workW * 0.08);
-  const searchMarginY = Math.round(workH * 0.08);
-
-  const minX = Math.max(0, expectedX - searchMarginX);
-  const maxX = Math.min(workW - patch.width, expectedX + searchMarginX);
-  const minY = Math.max(0, expectedY - searchMarginY);
-  const maxY = Math.min(workH - patch.height, expectedY + searchMarginY);
-
-  let bestScore = -1;
-  let bestX = expectedX;
-  let bestY = expectedY;
-
-  // Coarse search (step 2)
-  for (let y = minY; y <= maxY; y += 2) {
-    for (let x = minX; x <= maxX; x += 2) {
-      const s = nccAt(workGray, workW, patch.data, patch.width, patch.height, x, y);
-      if (s > bestScore) {
-        bestScore = s;
-        bestX = x;
-        bestY = y;
-      }
+  for (const s of scalesToTest) {
+    const cand = searchAnchorAtScale(pageCanvas, anchorRegion, patch, s);
+    if (cand.score > best.score) {
+      best = cand;
     }
   }
-
-  // Fine refinement (+/- 2 px around coarse peak)
-  const rMinX = Math.max(minX, bestX - 2);
-  const rMaxX = Math.min(maxX, bestX + 2);
-  const rMinY = Math.max(minY, bestY - 2);
-  const rMaxY = Math.min(maxY, bestY + 2);
-  for (let y = rMinY; y <= rMaxY; y++) {
-    for (let x = rMinX; x <= rMaxX; x++) {
-      const s = nccAt(workGray, workW, patch.data, patch.width, patch.height, x, y);
-      if (s > bestScore) {
-        bestScore = s;
-        bestX = x;
-        bestY = y;
-      }
-    }
-  }
-
-  const dx = (bestX - expectedX) / workW;
-  const dy = (bestY - expectedY) / workH;
 
   return {
     rotationDegrees,
-    dx,
-    dy,
-    scaleX: 1,
-    scaleY: 1,
-    matchScore: Math.max(0, bestScore),
+    dx: best.dx,
+    dy: best.dy,
+    scaleX: best.scale,
+    scaleY: best.scale,
+    matchScore: Math.max(0, best.score),
     calibrated: true,
-    needsReview: bestScore < minScore || rotationDegrees !== 0,
+    needsReview: best.score < minScore || rotationDegrees !== 0,
   };
 }
 
@@ -161,10 +178,12 @@ export function alignPageToTemplate(pageCanvas, template, minScore = 0.45) {
  */
 export function applyAlignmentToRect(rect, alignment) {
   if (!alignment) return { ...rect };
+  const width = Math.min(1, rect.width * alignment.scaleX);
+  const height = Math.min(1, rect.height * alignment.scaleY);
   return {
-    x: Math.max(0, Math.min(1 - rect.width, rect.x * alignment.scaleX + alignment.dx)),
-    y: Math.max(0, Math.min(1 - rect.height, rect.y * alignment.scaleY + alignment.dy)),
-    width: Math.min(1, rect.width * alignment.scaleX),
-    height: Math.min(1, rect.height * alignment.scaleY),
+    x: Math.max(0, Math.min(1 - width, rect.x * alignment.scaleX + alignment.dx)),
+    y: Math.max(0, Math.min(1 - height, rect.y * alignment.scaleY + alignment.dy)),
+    width,
+    height,
   };
 }

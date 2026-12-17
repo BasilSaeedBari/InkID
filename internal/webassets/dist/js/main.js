@@ -79,7 +79,7 @@ function setupFsBanner() {
     pill.textContent = "ZIP Fallback Mode";
     pill.className = "badge badge-warn";
     banner.textContent =
-      "Your browser does not support direct folder writing (File System Access API). PaperSort will read PDFs via folder upload and export renamed copies + CSV report as a local ZIP download.";
+      "Your browser does not support direct folder writing (File System Access API). InkID will read PDFs via folder upload and export renamed copies + CSV report as a local ZIP download.";
     banner.classList.remove("hidden");
     document.getElementById("outputFolderLabel").textContent = "ZIP download (automatic in fallback mode)";
     document.getElementById("btnSelectOutput").disabled = true;
@@ -261,7 +261,7 @@ function bindBatchControls() {
   // Export CSV only
   document.getElementById("btnExportCsvOnly").addEventListener("click", () => {
     const csv = generateBatchReportCsv(state.results);
-    triggerBlobDownload(new Blob([csv], { type: "text/csv;charset=utf-8" }), "papersort_report.csv");
+    triggerBlobDownload(new Blob([csv], { type: "text/csv;charset=utf-8" }), "inkid_report.csv");
   });
 
   // Export Copies (explicit user action)

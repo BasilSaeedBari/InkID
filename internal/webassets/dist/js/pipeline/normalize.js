@@ -27,6 +27,32 @@ export function normaliseNamePart(raw) {
   return s;
 }
 
+const HALLUCINATION_RE =
+  /learn to edit|community portal|recent changes|upload file|wikipedia|privacy policy|terms of use/i;
+
+/**
+ * Post-OCR sanity guard for TrOCR boilerplate hallucinations on sparse/noisy crops.
+ */
+export function isLikelyHallucination(rawOcr, nonBlankCellCount = 0) {
+  if (!rawOcr) return false;
+  const raw = String(rawOcr).trim();
+  if (!raw) return false;
+  if (HALLUCINATION_RE.test(raw)) return true;
+
+  const norm = normaliseNamePart(raw);
+  if (!norm) return false;
+
+  if (nonBlankCellCount > 0) {
+    if (norm.length > Math.max(12, nonBlankCellCount * 2 + 3)) return true;
+    const words = norm.split(/\s+/).filter(Boolean);
+    if (words.length > 3 && norm.length > nonBlankCellCount + 4) return true;
+  } else if (norm.length > 48) {
+    return true;
+  }
+
+  return false;
+}
+
 /** Join ordered name fields (First, Middle, Last) cleanly without double spaces */
 export function combineNameParts(parts) {
   return parts

@@ -1,6 +1,6 @@
 import { HEUSER_DEFAULT_TEMPLATE, GENERIC_SINGLE_NAME_TEMPLATE } from "../models/types.js";
 
-const DB_NAME = "papersort_db_v1";
+const DB_NAME = "inkid_db_v1";
 const STORE_NAME = "templates";
 
 function openDb() {

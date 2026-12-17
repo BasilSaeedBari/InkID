@@ -147,11 +147,12 @@ export function preprocessHandwritingCrop(rawCanvas, options = {}) {
     }
   }
 
-  // Bounding box of actual ink
+  // Bounding box of actual ink (optionally ignoring 1px border-touching strips)
+  const edge = Math.max(0, Math.min(Math.floor(Math.min(cw, ch) / 4), options.ignoreEdgePx ?? 0));
   let minX = cw, maxX = -1, minY = ch, maxY = -1;
   let inkPixels = 0;
-  for (let y = 0; y < ch; y++) {
-    for (let x = 0; x < cw; x++) {
+  for (let y = edge; y < ch - edge; y++) {
+    for (let x = edge; x < cw - edge; x++) {
       if (denoised[y * cw + x] < 210) {
         inkPixels++;
         if (x < minX) minX = x;
@@ -162,7 +163,8 @@ export function preprocessHandwritingCrop(rawCanvas, options = {}) {
     }
   }
 
-  const inkRatio = inkPixels / Math.max(1, cw * ch);
+  const innerArea = Math.max(1, (cw - edge * 2) * (ch - edge * 2));
+  const inkRatio = inkPixels / innerArea;
   const isBlank = inkPixels < 12 || inkRatio < 0.0025;
 
   if (isBlank) {
@@ -196,8 +198,22 @@ export function preprocessHandwritingCrop(rawCanvas, options = {}) {
     canvas: outCanvas,
     dataUrl: outCanvas.toDataURL("image/png"),
     inkRatio,
+    inkPixels,
     isBlank,
+    bbox: { width: isBlank ? 0 : trimW, height: isBlank ? 0 : trimH },
+    sourceWidth: cw,
+    sourceHeight: ch,
   };
+}
+
+/**
+ * Detect whether a cell's ink bounding box is a thin horizontal dash/line placeholder
+ * (e.g. "- - - -" written in an empty Middle Name row or a stray horizontal border fragment).
+ */
+export function isDashStroke(bboxW, bboxH, cellW, cellH) {
+  if (!bboxW || !bboxH || !cellH) return false;
+  if (bboxH <= 2 && bboxW >= cellW * 0.5) return true;
+  return bboxH < cellH * 0.25 && (bboxW / bboxH) > 2.2;
 }
 
 export function canvasToDataUrl(canvas) {

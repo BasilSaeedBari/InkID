@@ -11,10 +11,27 @@ import { sliceCombCells } from "../image/cells.js";
 import {
   buildOutputFilename,
   combineNameParts,
+  isLikelyHallucination,
   normaliseNamePart,
   normaliseStudentId,
 } from "./normalize.js";
 import { matchAgainstRoster } from "../roster/matcher.js";
+
+/**
+ * Slightly pad comb-box regions vertically so slight scan shifts still capture
+ * the full printed top/bottom borders for projection-based grid removal.
+ */
+function padRectVertically(rect, padFraction = 0.12) {
+  const padY = rect.height * padFraction;
+  const y = Math.max(0, rect.y - padY);
+  const bottom = Math.min(1, rect.y + rect.height + padY);
+  return {
+    x: rect.x,
+    y,
+    width: rect.width,
+    height: Math.max(0.005, bottom - y),
+  };
+}
 
 /**
  * Process a single DocumentResult through Stages 1–9.
@@ -64,15 +81,21 @@ export async function processSingleDocument(doc, options) {
 
     for (const reg of nameRegions) {
       const alignedRect = applyAlignmentToRect(reg.rect, alignment);
-      const pxRect = rect01ToPixels(alignedRect, rendered.width, rendered.height);
+      const isComb = Boolean(reg.cellCount && reg.cellCount > 1);
+      const cropRect = isComb ? padRectVertically(alignedRect, 0.12) : alignedRect;
+      const pxRect = rect01ToPixels(cropRect, rendered.width, rendered.height);
       const rawCrop = cropCanvas(rendered.canvas, pxRect);
 
       let procDataUrl;
       let isBlank = false;
-      if (reg.cellCount && reg.cellCount > 1) {
+      let isPlaceholderDash = false;
+      let nonBlankCellCount = 0;
+      if (isComb) {
         const sliced = sliceCombCells(rawCrop.canvas, reg.cellCount, reg.inset ?? 10);
         procDataUrl = sliced.stitchedDataUrl;
         isBlank = sliced.allBlank;
+        isPlaceholderDash = Boolean(sliced.isPlaceholderDash);
+        nonBlankCellCount = sliced.nonBlankCount;
       } else {
         const proc = preprocessHandwritingCrop(rawCrop.canvas, { insetPct: reg.inset ?? 10 });
         procDataUrl = proc.dataUrl;
@@ -80,10 +103,13 @@ export async function processSingleDocument(doc, options) {
       }
 
       let rawOcr = "";
+      let normalised = "";
       let elapsedMs = 0;
       const warnings = [];
 
-      if (isBlank) {
+      if (isPlaceholderDash) {
+        warnings.push("Placeholder dashes detected (treated as blank)");
+      } else if (isBlank) {
         warnings.push("Field appears blank");
       } else if (enableOcr && recognizer) {
         const res = await recognizer.recognizeLine(procDataUrl);
@@ -91,13 +117,20 @@ export async function processSingleDocument(doc, options) {
         elapsedMs = res.elapsedMs || 0;
         totalNameOcrMs += elapsedMs;
         if (res.warnings?.length) warnings.push(...res.warnings);
+
+        if (isLikelyHallucination(rawOcr, nonBlankCellCount)) {
+          warnings.push("OCR output flagged as likely hallucination — please review");
+          reviewReasons.push(`Name field "${reg.label}" OCR output flagged for review`);
+        } else {
+          normalised = normaliseNamePart(rawOcr);
+        }
       }
 
       nameFields.push({
         regionId: reg.id,
         label: reg.label,
         rawOcr,
-        normalised: normaliseNamePart(rawOcr),
+        normalised,
         rawCropUrl: canvasToDataUrl(rawCrop.canvas),
         processedCropUrl: procDataUrl,
         isBlank,
@@ -124,12 +157,14 @@ export async function processSingleDocument(doc, options) {
 
     if (idRegion) {
       const alignedRect = applyAlignmentToRect(idRegion.rect, alignment);
-      const pxRect = rect01ToPixels(alignedRect, rendered.width, rendered.height);
+      const cellCount = idRegion.cellCount || 0;
+      const isComb = cellCount > 1;
+      const cropRect = isComb ? padRectVertically(alignedRect, 0.12) : alignedRect;
+      const pxRect = rect01ToPixels(cropRect, rendered.width, rendered.height);
       const rawCrop = cropCanvas(rendered.canvas, pxRect);
       idResult.rawCropUrl = canvasToDataUrl(rawCrop.canvas);
 
-      const cellCount = idRegion.cellCount || 0;
-      if (cellCount > 1) {
+      if (isComb) {
         const sliced = sliceCombCells(rawCrop.canvas, cellCount, idRegion.inset ?? 12);
         idResult.processedCropUrl = sliced.stitchedDataUrl;
         idResult.cellResults = sliced.cells.map((c) => ({
@@ -160,11 +195,33 @@ export async function processSingleDocument(doc, options) {
 
       idResult.normalised = normaliseStudentId(idResult.rawOcr, true);
 
-      // Map normalised digits onto cell badges for transparent visual inspection
-      if (idResult.cellResults.length > 0 && idResult.normalised) {
+      // Populate per-cell badges, running per-cell OCR fallback if row OCR length mismatches
+      const nonBlankCells = idResult.cellResults.filter((c) => !c.isBlank);
+      if (
+        nonBlankCells.length > 0 &&
+        idResult.normalised.length !== nonBlankCells.length &&
+        enableOcr &&
+        recognizer
+      ) {
+        let perCellDigits = "";
+        for (const cell of nonBlankCells) {
+          const cellRes = await recognizer.recognizeLine(cell.processedDataUrl);
+          idResult.elapsedMs += cellRes.elapsedMs || 0;
+          const d = normaliseStudentId(cellRes.text || "", true);
+          cell.character = d ? d[0] : "?";
+          if (d) perCellDigits += d[0];
+        }
+        if (perCellDigits.length > 0) {
+          idResult.normalised = perCellDigits;
+        }
+        idResult.warnings.push("Used per-cell digit recognition fallback");
+        if (perCellDigits.length < nonBlankCells.length) {
+          idResult.warnings.push("Some Student ID cells could not be read");
+        }
+      } else if (nonBlankCells.length > 0 && idResult.normalised) {
         let dIdx = 0;
-        for (const cell of idResult.cellResults) {
-          if (!cell.isBlank && dIdx < idResult.normalised.length) {
+        for (const cell of nonBlankCells) {
+          if (dIdx < idResult.normalised.length) {
             cell.character = idResult.normalised[dIdx++];
           }
         }

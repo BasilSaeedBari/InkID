@@ -1,0 +1,18 @@
+version: '3.8'
+
+services:
+  inkid:
+    image: ghcr.io/basilsaeedbari/inkid:main
+    container_name: inkid_web
+    restart: unless-stopped
+    environment:
+      - TZ=Asia/Karachi
+    networks:
+      - proxy-net
+    labels:
+      caddy: inkid.basilsaeedbari.com, sara.basilsaeedbari.com
+      caddy.reverse_proxy: "{{upstreams 8080}}"
+
+networks:
+  proxy-net:
+    external: true

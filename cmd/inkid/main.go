@@ -10,8 +10,8 @@ import (
 	"syscall"
 	"time"
 
-	"papersort/internal/httpserver"
-	"papersort/internal/webassets"
+	"inkid/internal/httpserver"
+	"inkid/internal/webassets"
 )
 
 func main() {
@@ -19,13 +19,13 @@ func main() {
 		addr      = flag.String("addr", ":8080", "HTTP listen address (e.g. :8080 or 127.0.0.1:8080)")
 		devDir    = flag.String("dev-dir", "", "Optional local directory to serve frontend assets from instead of embedded dist/")
 		modelsDir = flag.String("models-dir", "", "Optional local directory of pinned ONNX/tokenizer files to serve at /models/")
-		basePath  = flag.String("base-path", "", "Optional URL base path prefix (e.g. /papersort)")
+		basePath  = flag.String("base-path", "", "Optional URL base path prefix (e.g. /inkid)")
 	)
 	flag.Parse()
 
 	var staticFS http.FileSystem
 	if *devDir != "" {
-		log.Printf("PaperSort: serving frontend assets from local directory: %s", *devDir)
+		log.Printf("InkID: serving frontend assets from local directory: %s", *devDir)
 		staticFS = http.Dir(*devDir)
 	} else {
 		fsys, err := webassets.DistFS()
@@ -50,7 +50,7 @@ func main() {
 
 	errCh := make(chan error, 1)
 	go func() {
-		log.Printf("PaperSort static server listening on http://localhost%s (all PDF processing runs locally in the browser)", *addr)
+		log.Printf("InkID static server listening on http://localhost%s (all PDF processing runs locally in the browser)", *addr)
 		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 			errCh <- err
 		}

@@ -111,10 +111,10 @@ export async function exportToNativeDirectory(results, outputDirHandle, collisio
     onProgress?.(i + 1, selected.length, doc.sourceName);
   }
 
-  // Also write papersort_report.csv into output folder (never overwriting)
+  // Also write inkid_report.csv into output folder (never overwriting)
   try {
     const reportCsv = generateBatchReportCsv(results);
-    const reportName = resolveCollision("papersort_report.csv", existingNames).replace(/\.pdf$/i, ".csv");
+    const reportName = resolveCollision("inkid_report.csv", existingNames).replace(/\.pdf$/i, ".csv");
     const repHandle = await outputDirHandle.getFileHandle(reportName, { create: true });
     const writable = await repHandle.createWritable();
     await writable.write(new TextEncoder().encode(reportCsv));
@@ -170,12 +170,12 @@ export async function exportToZipFallback(results, collisionPolicy = "suffix", o
   }
 
   const csvBytes = new TextEncoder().encode(generateBatchReportCsv(results));
-  zipEntries["papersort_report.csv"] = [csvBytes, { level: 6 }];
+  zipEntries["inkid_report.csv"] = [csvBytes, { level: 6 }];
 
   const zipped = fflate.zipSync(zipEntries);
   const blob = new Blob([zipped], { type: "application/zip" });
   const stamp = new Date().toISOString().slice(0, 10);
-  triggerBlobDownload(blob, `PaperSort_Export_${stamp}.zip`);
+  triggerBlobDownload(blob, `InkID_Export_${stamp}.zip`);
 
   return { copied, skipped, errors };
 }

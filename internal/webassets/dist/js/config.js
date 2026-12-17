@@ -18,7 +18,7 @@ export const DEFAULT_SETTINGS = {
   theme: "light",
 };
 
-const SETTINGS_KEY = "papersort_settings_v1";
+const SETTINGS_KEY = "inkid_settings_v1";
 
 export function loadSettings() {
   try {

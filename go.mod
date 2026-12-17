@@ -1,3 +1,3 @@
-module papersort
+module inkid
 
 go 1.22
