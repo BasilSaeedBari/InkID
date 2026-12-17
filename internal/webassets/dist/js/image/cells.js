@@ -326,18 +326,51 @@ export function cellCanvasToMnist28(cellCanvas) {
 
   const inkW = maxX - minX + 1;
   const inkH = maxY - minY + 1;
+
+  // Apply 3x3 dark-pixel dilation before downscaling so 1px pen strokes match MNIST weight
+  const dil = document.createElement("canvas");
+  dil.width = inkW;
+  dil.height = inkH;
+  const dCtx = dil.getContext("2d", { willReadFrequently: true });
+  const dImg = dCtx.createImageData(inkW, inkH);
+  for (let y = 0; y < inkH; y++) {
+    const sy = minY + y;
+    for (let x = 0; x < inkW; x++) {
+      const sx = minX + x;
+      const center = srcGray[sy * w0 + sx];
+      let minN = center;
+      for (let dy = -1; dy <= 1; dy++) {
+        const ny = sy + dy;
+        if (ny < 0 || ny >= h0) continue;
+        for (let dx = -1; dx <= 1; dx++) {
+          const nx = sx + dx;
+          if (nx < 0 || nx >= w0) continue;
+          const v = srcGray[ny * w0 + nx];
+          if (v < minN) minN = v;
+        }
+      }
+      const outV = Math.min(center, Math.round(center * 0.25 + minN * 0.75));
+      const p = (y * inkW + x) * 4;
+      dImg.data[p] = outV;
+      dImg.data[p + 1] = outV;
+      dImg.data[p + 2] = outV;
+      dImg.data[p + 3] = 255;
+    }
+  }
+  dCtx.putImageData(dImg, 0, 0);
+
   const scale = 20 / Math.max(inkW, inkH);
   const nw = Math.max(1, Math.round(inkW * scale));
   const nh = Math.max(1, Math.round(inkH * scale));
 
-  // Resize tight ink box to fit 20x20 preserving aspect ratio
+  // Resize dilated tight ink box to fit 20x20 preserving aspect ratio
   const tmp = document.createElement("canvas");
   tmp.width = nw;
   tmp.height = nh;
   const tCtx = tmp.getContext("2d", { willReadFrequently: true });
   tCtx.fillStyle = "#ffffff";
   tCtx.fillRect(0, 0, nw, nh);
-  tCtx.drawImage(cellCanvas, minX, minY, inkW, inkH, 0, 0, nw, nh);
+  tCtx.drawImage(dil, 0, 0, inkW, inkH, 0, 0, nw, nh);
 
   const tGray = toGrayscale(tCtx.getImageData(0, 0, nw, nh));
   const ink = new Float32Array(nw * nh);

@@ -199,10 +199,14 @@ export async function processSingleDocument(doc, options) {
                 idResult.normalised = dRes.digits;
                 idResult.elapsedMs = dRes.elapsedMs || 0;
                 const lowConfCells = [];
+                let needsCrossCheck = false;
                 for (let k = 0; k < nonBlankOut.length; k++) {
                   const pred = dRes.predictions[k];
                   nonBlankOut[k].character = pred.digit;
                   nonBlankOut[k].confidence = pred.confidence;
+                  if (pred.confidence < 0.85) {
+                    needsCrossCheck = true;
+                  }
                   if (pred.confidence < 0.65) {
                     lowConfCells.push(nonBlankOut[k].index + 1);
                     nonBlankOut[k].warnings.push(
@@ -210,6 +214,37 @@ export async function processSingleDocument(doc, options) {
                     );
                   }
                 }
+
+                // Cross-check low-confidence (< 0.85) digit CNN cells with 1 TrOCR row pass
+                if (needsCrossCheck) {
+                  const rowRes = await recognizer.recognizeLine(sliced.stitchedDataUrl);
+                  idResult.elapsedMs += rowRes.elapsedMs || 0;
+                  const rowDigits = normaliseStudentId(rowRes.text || "", true);
+                  if (rowDigits.length === nonBlankOut.length) {
+                    let overrode = false;
+                    for (let k = 0; k < nonBlankOut.length; k++) {
+                      const pred = dRes.predictions[k];
+                      if (pred.confidence < 0.85 && rowDigits[k] !== pred.digit) {
+                        nonBlankOut[k].character = rowDigits[k];
+                        nonBlankOut[k].warnings.push(
+                          `TrOCR cross-check overrode low-confidence "${pred.digit}" (${Math.round(pred.confidence * 100)}%) -> "${rowDigits[k]}"`
+                        );
+                        overrode = true;
+                      }
+                    }
+                    if (overrode) {
+                      idResult.normalised = nonBlankOut.map((c) => c.character).join("");
+                      idResult.rawOcr = `${dRes.digits} (TrOCR: ${rowDigits})`;
+                      idResult.warnings.push("TrOCR cross-check updated low-confidence digit(s)");
+                    }
+                  } else if (rowDigits && rowDigits !== idResult.normalised) {
+                    idResult.warnings.push(
+                      `Digit CNN (${dRes.digits}) & TrOCR (${rowDigits}) disagreed — please verify`
+                    );
+                    reviewReasons.push("Student ID digit CNN & TrOCR disagreed — please verify");
+                  }
+                }
+
                 if (lowConfCells.length > 0) {
                   idResult.warnings.push(
                     `Low confidence on ID cell(s): ${lowConfCells.join(", ")}`
