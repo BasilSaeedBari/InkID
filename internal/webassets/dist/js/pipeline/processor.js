@@ -285,10 +285,12 @@ export async function processSingleDocument(doc, options) {
       reviewReasons.push("Student ID could not be extracted");
     } else if (template.idPattern) {
       try {
-        const re = new RegExp(template.idPattern);
+        // Guard against legacy unescaped "^d{...}" string literals saved in IndexedDB
+        const pat = template.idPattern.replace(/\^d\{/g, "^\\d{");
+        const re = new RegExp(pat);
         if (!re.test(approvedId)) {
           if (status === "ready") status = "invalid_id_length";
-          reviewReasons.push(`ID "${approvedId}" does not match expected pattern (${template.idPattern})`);
+          reviewReasons.push(`ID "${approvedId}" does not match expected pattern (${pat})`);
         }
       } catch {
         // ignore invalid user regex
