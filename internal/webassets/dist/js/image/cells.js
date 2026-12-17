@@ -237,6 +237,48 @@ function eraseResidualVerticalLines(cellCanvas) {
 }
 
 /**
+ * Erase tilted horizontal comb-border fragments in the top/bottom ~16% bands of a single cell
+ * when a row covers >= 68% of the cell's width.
+ */
+function erasePerCellHorizontalBorders(cellCanvas) {
+  const w = cellCanvas.width;
+  const h = cellCanvas.height;
+  if (w < 4 || h < 6) return cellCanvas;
+
+  const ctx = cellCanvas.getContext("2d", { willReadFrequently: true });
+  const imgData = ctx.getImageData(0, 0, w, h);
+  const gray = toGrayscale(imgData);
+  const darkThresh = computeDarkThreshold(gray);
+
+  const bandH = Math.max(2, Math.floor(h * 0.16));
+  const data = imgData.data;
+  let changed = false;
+
+  for (let y = 0; y < h; y++) {
+    if (y >= bandH && y < h - bandH) continue;
+    let dark = 0;
+    const rowOff = y * w;
+    for (let x = 0; x < w; x++) {
+      if (gray[rowOff + x] < darkThresh) dark++;
+    }
+    if (dark / w >= 0.68) {
+      changed = true;
+      for (let x = 0; x < w; x++) {
+        const p = (rowOff + x) * 4;
+        data[p] = 255;
+        data[p + 1] = 255;
+        data[p + 2] = 255;
+      }
+    }
+  }
+
+  if (changed) {
+    ctx.putImageData(imgData, 0, 0);
+  }
+  return cellCanvas;
+}
+
+/**
  * Center a preprocessed cell canvas inside a square white canvas (preserving aspect ratio)
  * so narrow digits like "1" or "6" are never horizontally stretched.
  */
@@ -255,23 +297,76 @@ function centerInSquareCanvas(srcCanvas) {
 }
 
 /**
- * Convert a preprocessed square cell canvas into a 28x28 white-on-black Float32Array(784)
- * normalized to [0, 1] for MNIST ONNX digit classification.
+ * Convert a preprocessed cell canvas into a 28x28 white-on-black Float32Array(784)
+ * using true MNIST 20x20 aspect-ratio-preserving scaling and center-of-mass centering at (14, 14).
  */
 export function cellCanvasToMnist28(cellCanvas) {
-  const c28 = document.createElement("canvas");
-  c28.width = 28;
-  c28.height = 28;
-  const ctx = c28.getContext("2d", { willReadFrequently: true });
-  ctx.fillStyle = "#ffffff";
-  ctx.fillRect(0, 0, 28, 28);
-  // Fit into centered 22x22 inner box (3px margin on each side)
-  ctx.drawImage(cellCanvas, 3, 3, 22, 22);
-  const gray = toGrayscale(ctx.getImageData(0, 0, 28, 28));
+  const w0 = cellCanvas.width;
+  const h0 = cellCanvas.height;
+  const srcCtx = cellCanvas.getContext("2d", { willReadFrequently: true });
+  const srcGray = toGrayscale(srcCtx.getImageData(0, 0, w0, h0));
+
+  // Find tight ink bounding box (stripping any outer padding)
+  let minX = w0, maxX = -1, minY = h0, maxY = -1;
+  for (let y = 0; y < h0; y++) {
+    for (let x = 0; x < w0; x++) {
+      if (srcGray[y * w0 + x] < 230) {
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+        if (y < minY) minY = y;
+        if (y > maxY) maxY = y;
+      }
+    }
+  }
+
   const out = new Float32Array(784);
-  for (let i = 0; i < 784; i++) {
-    const inv = (255 - gray[i]) / 255;
-    out[i] = inv < 0.12 ? 0 : Math.min(1, inv * 1.25);
+  if (maxX < minX || maxY < minY) {
+    return out;
+  }
+
+  const inkW = maxX - minX + 1;
+  const inkH = maxY - minY + 1;
+  const scale = 20 / Math.max(inkW, inkH);
+  const nw = Math.max(1, Math.round(inkW * scale));
+  const nh = Math.max(1, Math.round(inkH * scale));
+
+  // Resize tight ink box to fit 20x20 preserving aspect ratio
+  const tmp = document.createElement("canvas");
+  tmp.width = nw;
+  tmp.height = nh;
+  const tCtx = tmp.getContext("2d", { willReadFrequently: true });
+  tCtx.fillStyle = "#ffffff";
+  tCtx.fillRect(0, 0, nw, nh);
+  tCtx.drawImage(cellCanvas, minX, minY, inkW, inkH, 0, 0, nw, nh);
+
+  const tGray = toGrayscale(tCtx.getImageData(0, 0, nw, nh));
+  const ink = new Float32Array(nw * nh);
+  let mass = 0;
+  let sumX = 0;
+  let sumY = 0;
+
+  for (let y = 0; y < nh; y++) {
+    for (let x = 0; x < nw; x++) {
+      const rawInv = (255 - tGray[y * nw + x]) / 255;
+      // Gentle gamma/boost to preserve thin loops on 6 and 8 without hard cutoff
+      const v = rawInv <= 0.02 ? 0 : Math.min(1, Math.pow(rawInv, 0.78) * 1.2);
+      ink[y * nw + x] = v;
+      mass += v;
+      sumX += x * v;
+      sumY += y * v;
+    }
+  }
+
+  // Center of mass inside 28x28 at (14, 14)
+  const comX = mass > 0 ? sumX / mass : nw / 2;
+  const comY = mass > 0 ? sumY / mass : nh / 2;
+  const shiftX = Math.max(0, Math.min(28 - nw, Math.round(14 - comX)));
+  const shiftY = Math.max(0, Math.min(28 - nh, Math.round(14 - comY)));
+
+  for (let y = 0; y < nh; y++) {
+    for (let x = 0; x < nw; x++) {
+      out[(shiftY + y) * 28 + (shiftX + x)] = ink[y * nw + x];
+    }
   }
   return out;
 }
@@ -375,6 +470,7 @@ export function sliceCombCells(rowCanvas, cellCount, insetPct = 12) {
       height: raw.canvas.height,
     });
     eraseResidualVerticalLines(inner.canvas);
+    erasePerCellHorizontalBorders(inner.canvas);
 
     const proc = preprocessHandwritingCrop(inner.canvas, {
       insetPct: 0,
