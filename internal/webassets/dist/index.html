@@ -1,0 +1,399 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PaperSort — Local Exam PDF Identification</title>
+  <link rel="stylesheet" href="./styles/app.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-left">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">PS</span>
+        <div>
+          <h1 class="brand-title">PaperSort <span class="version-tag">v1.0</span></h1>
+          <p class="brand-sub">100% Local Browser Processing · Zero Uploads</p>
+        </div>
+      </div>
+
+      <nav class="mode-switch" role="tablist" aria-label="Workspace mode">
+        <button id="btnModeUse" class="mode-btn active" role="tab" aria-selected="true" data-mode="use">
+          Use Mode
+        </button>
+        <button id="btnModeInspect" class="mode-btn" role="tab" aria-selected="false" data-mode="inspect">
+          Inspect &amp; Teach
+        </button>
+      </nav>
+    </div>
+
+    <div class="topbar-right">
+      <label class="inline-select">
+        <span>Template</span>
+        <select id="globalTemplateSelect" aria-label="Cover sheet template"></select>
+      </label>
+
+      <div id="modelStatusBadge" class="status-pill status-idle" title="Local OCR model status">
+        <span class="dot"></span>
+        <span id="modelStatusText">OCR: Not Loaded</span>
+      </div>
+
+      <button id="btnThemeToggle" class="btn btn-ghost btn-sm" title="Toggle light/dark theme">Theme</button>
+      <button id="btnOpenSettings" class="btn btn-ghost btn-sm" title="Application settings">Settings</button>
+    </div>
+  </header>
+
+  <div id="compatBanner" class="compat-banner hidden" role="status"></div>
+
+  <main class="workspace">
+    <!-- ==================== USE MODE ==================== -->
+    <section id="viewUse" class="view active" aria-label="Batch processing mode">
+      <div class="grid-setup">
+        <!-- Folder & Inputs Card -->
+        <div class="card">
+          <div class="card-header">
+            <h2>1. Batch Setup</h2>
+            <span id="fsModePill" class="badge badge-info">Detecting browser APIs...</span>
+          </div>
+          <div class="setup-rows">
+            <div class="setup-row">
+              <div class="setup-info">
+                <strong>Input Folder (Original PDFs)</strong>
+                <span id="inputFolderLabel" class="muted">No folder selected</span>
+              </div>
+              <div class="setup-actions">
+                <button id="btnSelectInput" class="btn btn-secondary">Select Input Folder</button>
+                <input id="fallbackInputDir" type="file" webkitdirectory multiple accept=".pdf,application/pdf" class="hidden" />
+                <input id="fallbackInputFiles" type="file" multiple accept=".pdf,application/pdf" class="hidden" />
+              </div>
+            </div>
+
+            <div class="setup-row">
+              <div class="setup-info">
+                <strong>Output Folder (Renamed Copies)</strong>
+                <span id="outputFolderLabel" class="muted">Originals are never modified</span>
+              </div>
+              <div class="setup-actions">
+                <button id="btnSelectOutput" class="btn btn-secondary">Select Output Folder</button>
+              </div>
+            </div>
+
+            <div class="setup-row">
+              <div class="setup-info">
+                <strong>Class Roster CSV (Optional)</strong>
+                <span id="rosterLabel" class="muted">Columns: student_id,name</span>
+              </div>
+              <div class="setup-actions">
+                <button id="btnSelectRoster" class="btn btn-ghost">Import CSV</button>
+                <button id="btnClearRoster" class="btn btn-ghost btn-sm hidden">Clear</button>
+                <input id="rosterFileInput" type="file" accept=".csv,text/csv" class="hidden" />
+              </div>
+            </div>
+          </div>
+
+          <div class="setup-footer">
+            <label class="checkbox-label">
+              <input id="chkEnableOcr" type="checkbox" checked />
+              <span>Run local TrOCR handwriting recognition (uncheck for fast deterministic crop + manual entry)</span>
+            </label>
+            <div class="batch-buttons">
+              <button id="btnPreloadModel" class="btn btn-ghost">Download / Warmup OCR Model</button>
+              <button id="btnStartBatch" class="btn btn-primary" disabled>Start Processing</button>
+              <button id="btnPauseBatch" class="btn btn-secondary hidden">Pause</button>
+              <button id="btnCancelBatch" class="btn btn-danger hidden">Cancel</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Progress & Telemetry Card -->
+        <div class="card">
+          <div class="card-header">
+            <h2>2. Processing Status</h2>
+            <span id="batchStageLabel" class="badge badge-neutral">Idle</span>
+          </div>
+          <div class="progress-block">
+            <div class="progress-meta">
+              <span id="progressCounts">0 / 0 PDFs</span>
+              <span id="progressPercent">0%</span>
+            </div>
+            <div class="progress-track">
+              <div id="progressBar" class="progress-fill" style="width: 0%"></div>
+            </div>
+            <p id="currentFileLabel" class="muted small">Ready when you are. Select an input folder to begin.</p>
+          </div>
+          <div class="metrics-grid">
+            <div class="metric-box">
+              <span class="metric-label">Ready</span>
+              <strong id="statReady" class="metric-val text-ok">0</strong>
+            </div>
+            <div class="metric-box">
+              <span class="metric-label">Needs Review</span>
+              <strong id="statReview" class="metric-val text-warn">0</strong>
+            </div>
+            <div class="metric-box">
+              <span class="metric-label">Errors</span>
+              <strong id="statErrors" class="metric-val text-err">0</strong>
+            </div>
+            <div class="metric-box">
+              <span class="metric-label">Avg / File</span>
+              <strong id="statAvgMs" class="metric-val">—</strong>
+            </div>
+          </div>
+          <div id="modelProgressWrap" class="model-progress hidden">
+            <div class="progress-meta">
+              <span id="modelProgressFile">Downloading model...</span>
+              <span id="modelProgressPct">0%</span>
+            </div>
+            <div class="progress-track thin">
+              <div id="modelProgressBar" class="progress-fill" style="width: 0%"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Results Queue Card -->
+      <div class="card results-card">
+        <div class="card-header results-header">
+          <div class="results-title-group">
+            <h2>3. Review Queue</h2>
+            <span id="ignoredFilesNote" class="muted small"></span>
+          </div>
+          <div class="results-controls">
+            <input id="searchResults" type="search" class="input-search" placeholder="Search filename, name, or ID..." />
+            <select id="filterStatus" class="input-select" aria-label="Filter by status">
+              <option value="all">All Statuses</option>
+              <option value="needs_attention">Needs Attention First</option>
+              <option value="ready">Ready</option>
+              <option value="review_required">Review Required</option>
+              <option value="alignment_review_required">Alignment Review</option>
+              <option value="roster_conflict">Roster Conflict</option>
+              <option value="duplicate_identity">Duplicate Identity</option>
+              <option value="processing_error">Errors</option>
+              <option value="exported">Exported</option>
+            </select>
+            <button id="btnExportCsvOnly" class="btn btn-ghost" disabled>Export CSV Report</button>
+            <button id="btnExportApproved" class="btn btn-success" disabled>Export Copies</button>
+          </div>
+        </div>
+
+        <div class="table-wrap">
+          <table class="results-table">
+            <thead>
+              <tr>
+                <th class="col-check"><input id="chkSelectAllExport" type="checkbox" checked title="Select/deselect all exportable rows" /></th>
+                <th>Source PDF</th>
+                <th>Approved / Extracted Name</th>
+                <th>Student ID</th>
+                <th>Roster</th>
+                <th>Status</th>
+                <th>Output Filename</th>
+                <th>Action</th>
+              </tr>
+            </thead>
+            <tbody id="resultsTableBody">
+              <tr class="empty-row">
+                <td colspan="8">No PDFs loaded yet. Select an input folder above, or open a sample PDF in <strong>Inspect &amp; Teach</strong> mode.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== INSPECT & TEACH MODE ==================== -->
+    <section id="viewInspect" class="view" aria-label="Inspect and Teach mode">
+      <div class="inspector-toolbar">
+        <div class="toolbar-group">
+          <button id="btnInspectPrev" class="btn btn-ghost btn-sm" title="Previous PDF (Arrow Up)">&uarr; Prev</button>
+          <span id="inspectDocCounter" class="doc-counter">No document selected</span>
+          <button id="btnInspectNext" class="btn btn-ghost btn-sm" title="Next PDF (Arrow Down)">Next &darr;</button>
+          <button id="btnLoadSamplePdf" class="btn btn-secondary btn-sm">Open Single PDF</button>
+          <input id="singlePdfInput" type="file" accept=".pdf,application/pdf" class="hidden" />
+        </div>
+
+        <div class="toolbar-group">
+          <button id="btnZoomOut" class="btn btn-ghost btn-sm" title="Zoom out">−</button>
+          <span id="zoomLabel" class="small mono">100%</span>
+          <button id="btnZoomIn" class="btn btn-ghost btn-sm" title="Zoom in">+</button>
+          <button id="btnZoomFit" class="btn btn-ghost btn-sm">Fit</button>
+          <label class="checkbox-label small">
+            <input id="chkShowOverlay" type="checkbox" checked />
+            <span>Overlays</span>
+          </label>
+          <label class="checkbox-label small">
+            <input id="chkEditTemplate" type="checkbox" />
+            <span>Edit Template</span>
+          </label>
+        </div>
+
+        <div class="toolbar-group">
+          <button id="btnRerunCurrent" class="btn btn-secondary btn-sm" title="Re-run alignment, cropping & OCR (R)">Re-run (R)</button>
+          <button id="btnBackToUse" class="btn btn-ghost btn-sm" title="Back to batch table (Esc)">Back (Esc)</button>
+        </div>
+      </div>
+
+      <!-- Template Editing Bar (shown when Edit Template is active) -->
+      <div id="templateEditBar" class="template-edit-bar hidden">
+        <div class="toolbar-group">
+          <span class="small strong">Add Region:</span>
+          <button class="btn btn-ghost btn-sm" data-add-region="name">+ Name Box</button>
+          <button class="btn btn-ghost btn-sm" data-add-region="student_id">+ Student ID Box</button>
+          <button class="btn btn-ghost btn-sm" data-add-region="anchor">+ Anchor</button>
+          <button class="btn btn-ghost btn-sm" data-add-region="ignore">+ Ignore</button>
+        </div>
+        <div class="toolbar-group">
+          <button id="btnCaptureAnchor" class="btn btn-secondary btn-sm" title="Save the printed anchor pixels from this page for alignment">Capture Anchor Patch</button>
+          <button id="btnSaveTemplateAs" class="btn btn-primary btn-sm">Save Template</button>
+          <button id="btnExportTemplateJson" class="btn btn-ghost btn-sm">Export JSON</button>
+          <button id="btnImportTemplateJson" class="btn btn-ghost btn-sm">Import JSON</button>
+          <input id="importTemplateInput" type="file" accept=".json,application/json" class="hidden" />
+        </div>
+      </div>
+
+      <div class="inspector-split">
+        <!-- Left: Source PDF + Overlay -->
+        <div class="inspector-left">
+          <div class="pdf-stage" id="pdfStage">
+            <div class="canvas-stack" id="canvasStack">
+              <canvas id="pdfPageCanvas"></canvas>
+              <canvas id="overlayCanvas"></canvas>
+            </div>
+          </div>
+          <div class="pdf-footer">
+            <div class="toolbar-group">
+              <button id="btnPagePrev" class="btn btn-ghost btn-sm" disabled>&lsaquo; Page</button>
+              <span id="pageIndicator" class="small mono">Page 1 / 1</span>
+              <button id="btnPageNext" class="btn btn-ghost btn-sm" disabled>Page &rsaquo;</button>
+            </div>
+            <div id="alignmentReadout" class="small mono muted">Alignment: —</div>
+          </div>
+        </div>
+
+        <!-- Right: Extraction Details, Crops & Approval -->
+        <div class="inspector-right">
+          <!-- Selected Region Editor (visible when Edit Template is checked) -->
+          <div id="regionInspectorCard" class="subcard hidden">
+            <div class="subcard-head">
+              <h3>Selected Region</h3>
+              <button id="btnDeleteRegion" class="btn btn-danger btn-sm">Delete</button>
+            </div>
+            <div id="regionPropsForm" class="form-grid-2">
+              <label>Label <input id="regLabel" type="text" /></label>
+              <label>Kind
+                <select id="regKind">
+                  <option value="name">Name</option>
+                  <option value="student_id">Student ID</option>
+                  <option value="anchor">Anchor (Printed)</option>
+                  <option value="ignore">Ignore</option>
+                </select>
+              </label>
+              <label>Order <input id="regOrder" type="number" min="0" max="20" /></label>
+              <label>Cell Count <input id="regCells" type="number" min="0" max="30" /></label>
+              <label>Border Inset (%) <input id="regInset" type="number" min="0" max="35" step="1" /></label>
+              <label>Coords (0..1) <input id="regCoordsReadout" type="text" readonly class="mono" /></label>
+            </div>
+            <p class="muted small">Tip: Drag boxes on the PDF to move them, or drag any corner handle to resize.</p>
+          </div>
+
+          <!-- Approval & Identity Card -->
+          <div class="subcard">
+            <div class="subcard-head">
+              <h3>Approved Identity (Used for Export)</h3>
+              <span id="inspectStatusBadge" class="badge badge-neutral">—</span>
+            </div>
+            <div id="reviewReasonsList" class="reasons-list"></div>
+
+            <div id="rosterSuggestionBox" class="roster-box hidden"></div>
+
+            <div class="approval-form">
+              <label>
+                <span>Approved Full Name</span>
+                <input id="inputApprovedName" type="text" placeholder="e.g. Muhammad Bilal Qadri" />
+              </label>
+              <label>
+                <span>Approved Student ID (leading zeros preserved)</span>
+                <input id="inputApprovedId" type="text" class="mono" placeholder="e.g. 2028010759" />
+              </label>
+              <div class="preview-filename">
+                <span class="muted small">Output filename:</span>
+                <code id="previewOutputFilename">—</code>
+              </div>
+              <div class="approval-actions">
+                <button id="btnSaveApproval" class="btn btn-primary" title="Save correction (Ctrl+Enter)">Approve &amp; Save (Ctrl+Enter)</button>
+                <button id="btnMarkIllegible" class="btn btn-ghost btn-sm">Flag Review</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Extracted Name Crops -->
+          <div class="subcard">
+            <div class="subcard-head">
+              <h3>Name Regions (Raw vs Processed)</h3>
+            </div>
+            <div id="nameCropsContainer" class="crops-list">
+              <p class="muted small">Run recognition or open a PDF to inspect crops.</p>
+            </div>
+          </div>
+
+          <!-- Extracted Student ID Crop & Cells -->
+          <div class="subcard">
+            <div class="subcard-head">
+              <h3>Student ID Region &amp; Cells</h3>
+            </div>
+            <div id="idCropsContainer" class="crops-list">
+              <p class="muted small">No student ID region extracted yet.</p>
+            </div>
+          </div>
+
+          <div class="kbd-hints small muted">
+            Shortcuts: <kbd>&uarr;</kbd>/<kbd>&darr;</kbd> prev/next · <kbd>Ctrl+Enter</kbd> save · <kbd>R</kbd> re-run OCR · <kbd>Esc</kbd> back
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Settings Modal -->
+  <dialog id="settingsDialog" class="modal">
+    <form method="dialog" class="modal-card">
+      <div class="modal-header">
+        <h2>Settings</h2>
+        <button type="submit" class="btn btn-ghost btn-sm">Close</button>
+      </div>
+      <div class="modal-body">
+        <label class="field-row">
+          <span>PDF Render Scale (1.5–2.5 recommended for CPU)</span>
+          <input id="setRenderScale" type="number" min="1.0" max="3.5" step="0.25" value="2.0" />
+        </label>
+        <label class="field-row">
+          <span>Alignment Minimum NCC Score (0.20–0.90)</span>
+          <input id="setAlignThreshold" type="number" min="0.1" max="0.95" step="0.05" value="0.45" />
+        </label>
+        <label class="field-row">
+          <span>OCR Model ID (HuggingFace or local /models/ path)</span>
+          <input id="setModelId" type="text" value="Xenova/trocr-small-handwritten" />
+        </label>
+        <label class="field-row">
+          <span>Use Same-Origin Local Model Directory (/models/)</span>
+          <input id="setUseLocalModels" type="checkbox" />
+        </label>
+        <label class="field-row">
+          <span>Duplicate Filename Policy</span>
+          <select id="setCollisionPolicy">
+            <option value="suffix">Append _2, _3 automatically (never overwrite)</option>
+            <option value="skip">Skip colliding files</option>
+          </select>
+        </label>
+      </div>
+      <div class="modal-footer">
+        <button id="btnResetSettings" type="button" class="btn btn-ghost">Reset Defaults</button>
+        <button id="btnSaveSettings" type="button" class="btn btn-primary">Save Settings</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div id="toastContainer" class="toast-container" aria-live="polite"></div>
+
+  <script type="module" src="./js/main.js"></script>
+</body>
+</html>
