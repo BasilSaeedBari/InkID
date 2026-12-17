@@ -64,6 +64,10 @@ export class TrOcrWorkerRecognizer {
     return this._call("recognize", { dataUrl });
   }
 
+  async recognizeDigits(patches) {
+    return this._call("recognize_digits", { patches });
+  }
+
   async dispose() {
     if (this.worker) {
       try {

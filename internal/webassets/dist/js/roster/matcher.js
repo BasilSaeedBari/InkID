@@ -133,19 +133,27 @@ export function matchAgainstRoster(ocrName, ocrId, roster) {
     };
   }
 
-  // No exact ID match -> check conservative unique name suggestion
-  if (bestName && bestName.score >= 0.72) {
+  // No exact ID match -> check conservative unique name suggestion (or near-ID + unique name)
+  if (bestName) {
     const isUnique = margin >= 0.12;
-    return {
-      studentId: bestName.row.studentId,
-      name: bestName.row.name,
-      score: bestName.score,
-      isUnique,
-      conflict: false,
-      reason: isUnique
-        ? `Unique name match (${Math.round(bestName.score * 100)}%, margin +${Math.round(margin * 100)}%). Review recommended.`
-        : `Ambiguous name match (${Math.round(bestName.score * 100)}% vs ${Math.round((secondName?.score || 0) * 100)}%). Manual selection required.`,
-    };
+    const idDist = ocrId && bestName.row.studentId ? levenshtein(ocrId, bestName.row.studentId) : Infinity;
+    const nearIdMatch = isUnique && idDist <= 2 && bestName.score >= 0.6;
+    if (bestName.score >= 0.72 || nearIdMatch) {
+      return {
+        studentId: bestName.row.studentId,
+        name: bestName.row.name,
+        score: bestName.score,
+        isUnique,
+        nearIdMatch,
+        idDistance: nearIdMatch ? idDist : undefined,
+        conflict: false,
+        reason: nearIdMatch
+          ? `Unique name match (${Math.round(bestName.score * 100)}%) & ID within ${idDist} edit(s) of "${ocrId}". One-click roster suggestion available.`
+          : isUnique
+            ? `Unique name match (${Math.round(bestName.score * 100)}%, margin +${Math.round(margin * 100)}%). Review recommended.`
+            : `Ambiguous name match (${Math.round(bestName.score * 100)}% vs ${Math.round((secondName?.score || 0) * 100)}%). Manual selection required.`,
+      };
+    }
   }
 
   return null;

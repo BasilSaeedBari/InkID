@@ -7,7 +7,7 @@ import {
   rect01ToPixels,
   canvasToDataUrl,
 } from "../image/pipeline.js";
-import { sliceCombCells, stitchCombCells } from "../image/cells.js";
+import { cellCanvasToMnist28, sliceCombCells, stitchCombCells } from "../image/cells.js";
 import {
   buildOutputFilename,
   combineNameParts,
@@ -165,6 +165,7 @@ export async function processSingleDocument(doc, options) {
       idResult.rawCropUrl = canvasToDataUrl(rawCrop.canvas);
 
       let slicedCells = null;
+      let usedDigitCnn = false;
       if (isComb) {
         const sliced = sliceCombCells(rawCrop.canvas, cellCount, idRegion.inset ?? 12);
         slicedCells = sliced.cells;
@@ -175,15 +176,59 @@ export async function processSingleDocument(doc, options) {
           processedDataUrl: c.processedDataUrl,
           isBlank: c.isBlank,
           character: c.isBlank ? "" : "?",
+          confidence: c.confidence ?? null,
           warnings: c.warnings,
         }));
 
-        if (!sliced.allBlank && enableOcr && recognizer) {
-          const res = await recognizer.recognizeLine(sliced.stitchedDataUrl);
-          idResult.rawOcr = res.text || "";
-          idResult.elapsedMs = res.elapsedMs || 0;
-        } else if (sliced.allBlank) {
+        if (sliced.allBlank) {
           idResult.warnings.push("Student ID row appears blank");
+        } else if (enableOcr && recognizer) {
+          const nonBlankOrig = sliced.cells.filter((c) => !c.isBlank);
+          const nonBlankOut = idResult.cellResults.filter((c) => !c.isBlank);
+
+          // Prefer dedicated 0-9 ONNX digit CNN for comb-box cells (guarantees 1 digit per cell)
+          if (typeof recognizer.recognizeDigits === "function" && nonBlankOrig.length > 0) {
+            try {
+              const patches = nonBlankOrig.map((c) =>
+                cellCanvasToMnist28(c.squareCanvas || c.processedCanvas)
+              );
+              const dRes = await recognizer.recognizeDigits(patches);
+              if (dRes && dRes.digits && dRes.digits.length === nonBlankOut.length) {
+                idResult.rawOcr = dRes.digits;
+                idResult.normalised = dRes.digits;
+                idResult.elapsedMs = dRes.elapsedMs || 0;
+                const lowConfCells = [];
+                for (let k = 0; k < nonBlankOut.length; k++) {
+                  const pred = dRes.predictions[k];
+                  nonBlankOut[k].character = pred.digit;
+                  nonBlankOut[k].confidence = pred.confidence;
+                  if (pred.confidence < 0.65) {
+                    lowConfCells.push(nonBlankOut[k].index + 1);
+                    nonBlankOut[k].warnings.push(
+                      `Low digit confidence (${Math.round(pred.confidence * 100)}%)`
+                    );
+                  }
+                }
+                if (lowConfCells.length > 0) {
+                  idResult.warnings.push(
+                    `Low confidence on ID cell(s): ${lowConfCells.join(", ")}`
+                  );
+                  reviewReasons.push(
+                    `Student ID has low-confidence digit(s) at position ${lowConfCells.join(", ")}`
+                  );
+                }
+                usedDigitCnn = true;
+              }
+            } catch (cnnErr) {
+              console.warn("Digit CNN unavailable, falling back to TrOCR:", cnnErr);
+            }
+          }
+
+          if (!usedDigitCnn) {
+            const res = await recognizer.recognizeLine(sliced.stitchedDataUrl);
+            idResult.rawOcr = res.text || "";
+            idResult.elapsedMs = res.elapsedMs || 0;
+          }
         }
       } else {
         const proc = preprocessHandwritingCrop(rawCrop.canvas, { insetPct: idRegion.inset ?? 10 });
@@ -195,71 +240,76 @@ export async function processSingleDocument(doc, options) {
         }
       }
 
-      idResult.normalised = normaliseStudentId(idResult.rawOcr, true);
+      if (!usedDigitCnn) {
+        idResult.normalised = normaliseStudentId(idResult.rawOcr, true);
 
-      // If row OCR digit count mismatches non-blank cells, try 2-half split first (faster & more accurate for TrOCR)
-      const nonBlankCells = idResult.cellResults.filter((c) => !c.isBlank);
-      if (
-        slicedCells &&
-        nonBlankCells.length >= 6 &&
-        idResult.normalised.length !== nonBlankCells.length &&
-        enableOcr &&
-        recognizer
-      ) {
-        const mid = Math.ceil(slicedCells.length / 2);
-        const leftStitch = stitchCombCells(slicedCells.slice(0, mid));
-        const rightStitch = stitchCombCells(slicedCells.slice(mid));
-        let halfDigits = "";
-        if (!leftStitch.allBlank) {
-          const lr = await recognizer.recognizeLine(leftStitch.dataUrl);
-          idResult.elapsedMs += lr.elapsedMs || 0;
-          halfDigits += normaliseStudentId(lr.text || "", true);
+        // If row OCR digit count mismatches non-blank cells, try 2-half split first
+        const nonBlankCells = idResult.cellResults.filter((c) => !c.isBlank);
+        if (
+          slicedCells &&
+          nonBlankCells.length >= 6 &&
+          idResult.normalised.length !== nonBlankCells.length &&
+          enableOcr &&
+          recognizer
+        ) {
+          const mid = Math.ceil(slicedCells.length / 2);
+          const leftStitch = stitchCombCells(slicedCells.slice(0, mid));
+          const rightStitch = stitchCombCells(slicedCells.slice(mid));
+          let halfDigits = "";
+          if (!leftStitch.allBlank) {
+            const lr = await recognizer.recognizeLine(leftStitch.dataUrl);
+            idResult.elapsedMs += lr.elapsedMs || 0;
+            halfDigits += normaliseStudentId(lr.text || "", true);
+          }
+          if (!rightStitch.allBlank) {
+            const rr = await recognizer.recognizeLine(rightStitch.dataUrl);
+            idResult.elapsedMs += rr.elapsedMs || 0;
+            halfDigits += normaliseStudentId(rr.text || "", true);
+          }
+          if (halfDigits.length > idResult.normalised.length) {
+            idResult.normalised = halfDigits;
+            idResult.warnings.push("Used two-half Student ID OCR split");
+          }
         }
-        if (!rightStitch.allBlank) {
-          const rr = await recognizer.recognizeLine(rightStitch.dataUrl);
-          idResult.elapsedMs += rr.elapsedMs || 0;
-          halfDigits += normaliseStudentId(rr.text || "", true);
-        }
-        if (halfDigits.length > idResult.normalised.length) {
-          idResult.normalised = halfDigits;
-          idResult.warnings.push("Used two-half Student ID OCR split");
-        }
-      }
 
-      // If still mismatched, run per-cell fallback and keep whichever recovers more digits
-      if (
-        nonBlankCells.length > 0 &&
-        idResult.normalised.length !== nonBlankCells.length &&
-        enableOcr &&
-        recognizer
-      ) {
-        let perCellDigits = "";
-        for (const cell of nonBlankCells) {
-          const cellRes = await recognizer.recognizeLine(cell.processedDataUrl);
-          idResult.elapsedMs += cellRes.elapsedMs || 0;
-          const d = normaliseStudentId(cellRes.text || "", true);
-          cell.character = d ? d[0] : "?";
-          if (d) perCellDigits += d[0];
-        }
-        if (perCellDigits.length > idResult.normalised.length) {
-          idResult.normalised = perCellDigits;
-          idResult.warnings.push("Used per-cell digit recognition fallback");
-        } else if (idResult.normalised) {
+        // If still mismatched, run per-cell fallback and keep whichever recovers more digits
+        if (
+          nonBlankCells.length > 0 &&
+          idResult.normalised.length !== nonBlankCells.length &&
+          enableOcr &&
+          recognizer
+        ) {
+          let perCellDigits = "";
+          for (const cell of nonBlankCells) {
+            const cellRes = await recognizer.recognizeLine(cell.processedDataUrl);
+            idResult.elapsedMs += cellRes.elapsedMs || 0;
+            const d = normaliseStudentId(cellRes.text || "", true);
+            cell.character = d ? d[0] : "?";
+            if (d) perCellDigits += d[0];
+          }
+          if (perCellDigits.length > idResult.normalised.length) {
+            idResult.normalised = perCellDigits;
+            idResult.warnings.push("Used per-cell digit recognition fallback");
+          } else if (idResult.normalised) {
+            // Reset all non-blank cells before mapping shorter row OCR so stale predictions don't linger
+            for (const cell of nonBlankCells) cell.character = "?";
+            let dIdx = 0;
+            for (const cell of nonBlankCells) {
+              if (dIdx < idResult.normalised.length) {
+                cell.character = idResult.normalised[dIdx++];
+              }
+            }
+          }
+          if (idResult.normalised.length < nonBlankCells.length) {
+            idResult.warnings.push("Some Student ID cells could not be read");
+          }
+        } else if (nonBlankCells.length > 0 && idResult.normalised) {
+          for (const cell of nonBlankCells) cell.character = "?";
           let dIdx = 0;
           for (const cell of nonBlankCells) {
             if (dIdx < idResult.normalised.length) {
               cell.character = idResult.normalised[dIdx++];
             }
-          }
-        }
-        if (idResult.normalised.length < nonBlankCells.length) {
-          idResult.warnings.push("Some Student ID cells could not be read");
-        }
-      } else if (nonBlankCells.length > 0 && idResult.normalised) {
-        let dIdx = 0;
-        for (const cell of nonBlankCells) {
-          if (dIdx < idResult.normalised.length) {
-            cell.character = idResult.normalised[dIdx++];
           }
         }
       }

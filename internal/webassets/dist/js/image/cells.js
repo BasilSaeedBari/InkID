@@ -237,6 +237,46 @@ function eraseResidualVerticalLines(cellCanvas) {
 }
 
 /**
+ * Center a preprocessed cell canvas inside a square white canvas (preserving aspect ratio)
+ * so narrow digits like "1" or "6" are never horizontally stretched.
+ */
+function centerInSquareCanvas(srcCanvas) {
+  const side = Math.max(srcCanvas.width, srcCanvas.height, 16);
+  const sq = document.createElement("canvas");
+  sq.width = side;
+  sq.height = side;
+  const ctx = sq.getContext("2d");
+  ctx.fillStyle = "#ffffff";
+  ctx.fillRect(0, 0, side, side);
+  const ox = Math.floor((side - srcCanvas.width) / 2);
+  const oy = Math.floor((side - srcCanvas.height) / 2);
+  ctx.drawImage(srcCanvas, ox, oy);
+  return sq;
+}
+
+/**
+ * Convert a preprocessed square cell canvas into a 28x28 white-on-black Float32Array(784)
+ * normalized to [0, 1] for MNIST ONNX digit classification.
+ */
+export function cellCanvasToMnist28(cellCanvas) {
+  const c28 = document.createElement("canvas");
+  c28.width = 28;
+  c28.height = 28;
+  const ctx = c28.getContext("2d", { willReadFrequently: true });
+  ctx.fillStyle = "#ffffff";
+  ctx.fillRect(0, 0, 28, 28);
+  // Fit into centered 22x22 inner box (3px margin on each side)
+  ctx.drawImage(cellCanvas, 3, 3, 22, 22);
+  const gray = toGrayscale(ctx.getImageData(0, 0, 28, 28));
+  const out = new Float32Array(784);
+  for (let i = 0; i < 784; i++) {
+    const inv = (255 - gray[i]) / 255;
+    out[i] = inv < 0.12 ? 0 : Math.min(1, inv * 1.25);
+  }
+  return out;
+}
+
+/**
  * Stitch a subset of sliced comb cells into a clean white-padded horizontal strip for TrOCR.
  */
 export function stitchCombCells(cells) {
@@ -345,15 +385,19 @@ export function sliceCombCells(rowCanvas, cellCount, insetPct = 12) {
       !proc.isBlank &&
       isDashStroke(proc.bbox.width, proc.bbox.height, proc.sourceWidth, proc.sourceHeight);
 
+    const squareCanvas = centerInSquareCanvas(proc.canvas);
+
     cells.push({
       index: i,
       rawDataUrl: raw.canvas.toDataURL("image/png"),
       processedCanvas: proc.canvas,
-      processedDataUrl: proc.dataUrl,
+      squareCanvas,
+      processedDataUrl: squareCanvas.toDataURL("image/png"),
       isBlank: proc.isBlank,
       isDash,
       inkRatio: proc.inkRatio,
       character: proc.isBlank ? "" : "?",
+      confidence: null,
       warnings: [],
     });
   }
