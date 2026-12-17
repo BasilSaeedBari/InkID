@@ -28,6 +28,17 @@ export function normaliseNamePart(raw) {
   if ((s.match(/\./g) || []).length >= 2) {
     s = s.replace(/\.\s+/g, " ").replace(/\./g, "").replace(/\s+/g, " ").trim();
   }
+  // Title-case each word (and hyphenated sub-parts): first letter uppercase, rest lowercase
+  s = s
+    .split(" ")
+    .filter(Boolean)
+    .map((word) =>
+      word
+        .split("-")
+        .map((part) => (part ? part[0].toUpperCase() + part.slice(1).toLowerCase() : ""))
+        .join("-")
+    )
+    .join(" ");
   return s;
 }
 
