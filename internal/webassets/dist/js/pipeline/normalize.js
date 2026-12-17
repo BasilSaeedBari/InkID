@@ -24,6 +24,10 @@ export function normaliseNamePart(raw) {
   }
   // Remove leading/trailing stray punctuation
   s = s.replace(/^[-–—.,:;]+|[-–—.,:;]+$/g, "").trim();
+  // TrOCR sometimes inserts dots between spaced comb-box letters (e.g. "m. U.H.A.M.M.M.A.D.D.")
+  if ((s.match(/\./g) || []).length >= 2) {
+    s = s.replace(/\.\s+/g, " ").replace(/\./g, "").replace(/\s+/g, " ").trim();
+  }
   return s;
 }
 
@@ -42,11 +46,12 @@ export function isLikelyHallucination(rawOcr, nonBlankCellCount = 0) {
   const norm = normaliseNamePart(raw);
   if (!norm) return false;
 
+  const alnumLen = norm.replace(/[^A-Za-z0-9]/g, "").length;
   if (nonBlankCellCount > 0) {
-    if (norm.length > Math.max(12, nonBlankCellCount * 2 + 3)) return true;
+    if (alnumLen > Math.max(14, nonBlankCellCount * 2 + 4)) return true;
     const words = norm.split(/\s+/).filter(Boolean);
-    if (words.length > 3 && norm.length > nonBlankCellCount + 4) return true;
-  } else if (norm.length > 48) {
+    if (words.length > 4 && alnumLen > nonBlankCellCount + 6) return true;
+  } else if (alnumLen > 48) {
     return true;
   }
 

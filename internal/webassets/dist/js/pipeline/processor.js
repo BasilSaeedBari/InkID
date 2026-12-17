@@ -159,7 +159,7 @@ export async function processSingleDocument(doc, options) {
       const alignedRect = applyAlignmentToRect(idRegion.rect, alignment);
       const cellCount = idRegion.cellCount || 0;
       const isComb = cellCount > 1;
-      const cropRect = isComb ? padRectVertically(alignedRect, 0.12) : alignedRect;
+      const cropRect = isComb ? padRectVertically(alignedRect, 0.25) : alignedRect;
       const pxRect = rect01ToPixels(cropRect, rendered.width, rendered.height);
       const rawCrop = cropCanvas(rendered.canvas, pxRect);
       idResult.rawCropUrl = canvasToDataUrl(rawCrop.canvas);
@@ -211,11 +211,19 @@ export async function processSingleDocument(doc, options) {
           cell.character = d ? d[0] : "?";
           if (d) perCellDigits += d[0];
         }
-        if (perCellDigits.length > 0) {
+        if (perCellDigits.length > idResult.normalised.length) {
           idResult.normalised = perCellDigits;
+          idResult.warnings.push("Used per-cell digit recognition fallback");
+        } else if (idResult.normalised) {
+          // Row OCR captured more digits than per-cell TrOCR; keep row OCR and map onto cells
+          let dIdx = 0;
+          for (const cell of nonBlankCells) {
+            if (dIdx < idResult.normalised.length) {
+              cell.character = idResult.normalised[dIdx++];
+            }
+          }
         }
-        idResult.warnings.push("Used per-cell digit recognition fallback");
-        if (perCellDigits.length < nonBlankCells.length) {
+        if (idResult.normalised.length < nonBlankCells.length) {
           idResult.warnings.push("Some Student ID cells could not be read");
         }
       } else if (nonBlankCells.length > 0 && idResult.normalised) {
