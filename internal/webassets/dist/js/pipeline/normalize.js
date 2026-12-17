@@ -6,6 +6,53 @@ export function naturalCompare(a, b) {
   return collator.compare(a, b);
 }
 
+/** Compute Levenshtein edit distance between two lowercase strings. */
+function levenshtein(a, b) {
+  const m = a.length;
+  const n = b.length;
+  if (m === 0) return n;
+  if (n === 0) return m;
+  const prev = new Uint16Array(n + 1);
+  const curr = new Uint16Array(n + 1);
+  for (let j = 0; j <= n; j++) prev[j] = j;
+  for (let i = 1; i <= m; i++) {
+    curr[0] = i;
+    for (let j = 1; j <= n; j++) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      curr[j] = Math.min(prev[j] + 1, curr[j - 1] + 1, prev[j - 1] + cost);
+    }
+    prev.set(curr);
+  }
+  return prev[n];
+}
+
+/**
+ * Small decision-tree predictor for common OCR-distorted names (e.g. "M Uhammmadd",
+ * "Muhanmad", "Muharnmad" -> "Muhammad").
+ */
+export function predictCommonName(name) {
+  if (!name) return name;
+  // Collapse stray space after leading "M" when TrOCR splits "M UHAMMAD"
+  const compact = name.replace(/^M\s+([uo]ham[a-z]*)$/i, "M$1");
+  const lower = compact.toLowerCase();
+  if (lower.length < 6 || lower.length > 13 || lower[0] !== "m") {
+    return name;
+  }
+
+  const dedup = lower.replace(/(.)\1+/g, "$1");
+  const dFull = levenshtein(lower, "muhammad");
+  const dDedup = levenshtein(dedup, "muhamad");
+
+  if (
+    dFull <= 2 ||
+    dDedup <= 1 ||
+    (lower.startsWith("muh") && lower.endsWith("d") && dFull <= 3)
+  ) {
+    return "Muhammad";
+  }
+  return name;
+}
+
 /**
  * Normalise a single handwritten name field.
  * Strips placeholder dashes (e.g., "- - - - -" written in an empty Middle Name row).
@@ -39,7 +86,7 @@ export function normaliseNamePart(raw) {
         .join("-")
     )
     .join(" ");
-  return s;
+  return predictCommonName(s);
 }
 
 const HALLUCINATION_RE =
