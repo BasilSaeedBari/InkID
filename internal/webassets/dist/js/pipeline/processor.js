@@ -187,26 +187,73 @@ export async function processSingleDocument(doc, options) {
           const nonBlankOrig = sliced.cells.filter((c) => !c.isBlank);
           const nonBlankOut = idResult.cellResults.filter((c) => !c.isBlank);
 
-          // Prefer dedicated 0-9 ONNX digit CNN for comb-box cells (guarantees 1 digit per cell)
-          if (typeof recognizer.recognizeDigits === "function" && nonBlankOrig.length > 0) {
+          // Primary pass: TrOCR on the clean grid-removed row strip
+          const rowRes = await recognizer.recognizeLine(sliced.stitchedDataUrl);
+          idResult.rawOcr = rowRes.text || "";
+          idResult.elapsedMs = rowRes.elapsedMs || 0;
+          const rowDigits = normaliseStudentId(idResult.rawOcr, true);
+
+          if (rowDigits.length === nonBlankOut.length && nonBlankOut.length > 0) {
+            // TrOCR returned all N digits: use it as primary, with optional fast MNIST-12 check
+            idResult.normalised = rowDigits;
+            for (let k = 0; k < nonBlankOut.length; k++) {
+              nonBlankOut[k].character = rowDigits[k];
+            }
+            if (typeof recognizer.recognizeDigits === "function") {
+              try {
+                const patches = nonBlankOrig.map((c) =>
+                  cellCanvasToMnist28(c.squareCanvas || c.processedCanvas)
+                );
+                const dRes = await recognizer.recognizeDigits(patches);
+                idResult.elapsedMs += dRes?.elapsedMs || 0;
+                if (dRes && dRes.digits && dRes.digits.length === nonBlankOut.length) {
+                  let overrode = false;
+                  const disagreed = [];
+                  for (let k = 0; k < nonBlankOut.length; k++) {
+                    const pred = dRes.predictions[k];
+                    nonBlankOut[k].confidence = pred.confidence;
+                    if (pred.digit !== rowDigits[k]) {
+                      if (pred.confidence >= 0.99) {
+                        nonBlankOut[k].character = pred.digit;
+                        nonBlankOut[k].warnings.push(
+                          `Digit CNN (99%+) overrode TrOCR "${rowDigits[k]}" -> "${pred.digit}"`
+                        );
+                        overrode = true;
+                      } else {
+                        disagreed.push(nonBlankOut[k].index + 1);
+                      }
+                    }
+                  }
+                  if (overrode) {
+                    idResult.normalised = nonBlankOut.map((c) => c.character).join("");
+                    idResult.rawOcr = `${rowDigits} (CNN: ${dRes.digits})`;
+                  } else if (disagreed.length > 0) {
+                    idResult.warnings.push(
+                      `TrOCR (${rowDigits}) & Digit CNN (${dRes.digits}) disagreed on cell(s): ${disagreed.join(", ")}`
+                    );
+                  }
+                }
+              } catch {
+                // MNIST-12 check is optional when TrOCR already returned all N digits
+              }
+            }
+            usedDigitCnn = true;
+          } else if (typeof recognizer.recognizeDigits === "function" && nonBlankOrig.length > 0) {
+            // TrOCR dropped or merged digits: rescue with MNIST-12 (1 digit per non-blank cell)
             try {
               const patches = nonBlankOrig.map((c) =>
                 cellCanvasToMnist28(c.squareCanvas || c.processedCanvas)
               );
               const dRes = await recognizer.recognizeDigits(patches);
               if (dRes && dRes.digits && dRes.digits.length === nonBlankOut.length) {
-                idResult.rawOcr = dRes.digits;
+                idResult.rawOcr = rowDigits ? `${dRes.digits} (TrOCR: ${rowDigits})` : dRes.digits;
                 idResult.normalised = dRes.digits;
-                idResult.elapsedMs = dRes.elapsedMs || 0;
+                idResult.elapsedMs += dRes.elapsedMs || 0;
                 const lowConfCells = [];
-                let needsCrossCheck = false;
                 for (let k = 0; k < nonBlankOut.length; k++) {
                   const pred = dRes.predictions[k];
                   nonBlankOut[k].character = pred.digit;
                   nonBlankOut[k].confidence = pred.confidence;
-                  if (pred.confidence < 0.85) {
-                    needsCrossCheck = true;
-                  }
                   if (pred.confidence < 0.65) {
                     lowConfCells.push(nonBlankOut[k].index + 1);
                     nonBlankOut[k].warnings.push(
@@ -214,37 +261,6 @@ export async function processSingleDocument(doc, options) {
                     );
                   }
                 }
-
-                // Cross-check low-confidence (< 0.85) digit CNN cells with 1 TrOCR row pass
-                if (needsCrossCheck) {
-                  const rowRes = await recognizer.recognizeLine(sliced.stitchedDataUrl);
-                  idResult.elapsedMs += rowRes.elapsedMs || 0;
-                  const rowDigits = normaliseStudentId(rowRes.text || "", true);
-                  if (rowDigits.length === nonBlankOut.length) {
-                    let overrode = false;
-                    for (let k = 0; k < nonBlankOut.length; k++) {
-                      const pred = dRes.predictions[k];
-                      if (pred.confidence < 0.85 && rowDigits[k] !== pred.digit) {
-                        nonBlankOut[k].character = rowDigits[k];
-                        nonBlankOut[k].warnings.push(
-                          `TrOCR cross-check overrode low-confidence "${pred.digit}" (${Math.round(pred.confidence * 100)}%) -> "${rowDigits[k]}"`
-                        );
-                        overrode = true;
-                      }
-                    }
-                    if (overrode) {
-                      idResult.normalised = nonBlankOut.map((c) => c.character).join("");
-                      idResult.rawOcr = `${dRes.digits} (TrOCR: ${rowDigits})`;
-                      idResult.warnings.push("TrOCR cross-check updated low-confidence digit(s)");
-                    }
-                  } else if (rowDigits && rowDigits !== idResult.normalised) {
-                    idResult.warnings.push(
-                      `Digit CNN (${dRes.digits}) & TrOCR (${rowDigits}) disagreed — please verify`
-                    );
-                    reviewReasons.push("Student ID digit CNN & TrOCR disagreed — please verify");
-                  }
-                }
-
                 if (lowConfCells.length > 0) {
                   idResult.warnings.push(
                     `Low confidence on ID cell(s): ${lowConfCells.join(", ")}`
@@ -256,14 +272,8 @@ export async function processSingleDocument(doc, options) {
                 usedDigitCnn = true;
               }
             } catch (cnnErr) {
-              console.warn("Digit CNN unavailable, falling back to TrOCR:", cnnErr);
+              console.warn("Digit CNN unavailable, falling back to TrOCR split:", cnnErr);
             }
-          }
-
-          if (!usedDigitCnn) {
-            const res = await recognizer.recognizeLine(sliced.stitchedDataUrl);
-            idResult.rawOcr = res.text || "";
-            idResult.elapsedMs = res.elapsedMs || 0;
           }
         }
       } else {
@@ -346,6 +356,27 @@ export async function processSingleDocument(doc, options) {
             if (dIdx < idResult.normalised.length) {
               cell.character = idResult.normalised[dIdx++];
             }
+          }
+        }
+      }
+
+      // Template-level idPrefix normalization (e.g., "202" for Heuser College)
+      const idPrefix =
+        template.idPrefix || (template.id === "heuser-college-exam-v1" ? "202" : "");
+      if (idPrefix && idResult.normalised.length >= idPrefix.length) {
+        const foundPrefix = idResult.normalised.slice(0, idPrefix.length);
+        if (foundPrefix !== idPrefix) {
+          let diffs = 0;
+          for (let i = 0; i < idPrefix.length; i++) {
+            if (foundPrefix[i] !== idPrefix[i]) diffs++;
+          }
+          if (diffs === 1) {
+            idResult.normalised = idPrefix + idResult.normalised.slice(idPrefix.length);
+            const nonBlankOut = idResult.cellResults.filter((c) => !c.isBlank);
+            for (let i = 0; i < idPrefix.length && i < nonBlankOut.length; i++) {
+              nonBlankOut[i].character = idPrefix[i];
+            }
+            idResult.warnings.push(`Corrected ID prefix "${foundPrefix}" -> "${idPrefix}"`);
           }
         }
       }

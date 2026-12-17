@@ -83,6 +83,8 @@ self.onmessage = async (event) => {
               status: prog.status || "downloading",
               file: prog.file || modelId,
               progress: typeof prog.progress === "number" ? prog.progress : 0,
+              loaded: typeof prog.loaded === "number" ? prog.loaded : 0,
+              total: typeof prog.total === "number" ? prog.total : 0,
             },
           });
         },

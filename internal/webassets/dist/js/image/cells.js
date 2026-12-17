@@ -327,29 +327,34 @@ export function cellCanvasToMnist28(cellCanvas) {
   const inkW = maxX - minX + 1;
   const inkH = maxY - minY + 1;
 
-  // Apply 3x3 dark-pixel dilation before downscaling so 1px pen strokes match MNIST weight
+  // Apply light 4-connected cross dilation so thin strokes survive 20x20 downscaling
+  // without bridging open gaps (e.g., 5 -> 6).
   const dil = document.createElement("canvas");
   dil.width = inkW;
   dil.height = inkH;
   const dCtx = dil.getContext("2d", { willReadFrequently: true });
   const dImg = dCtx.createImageData(inkW, inkH);
+  const crossOffsets = [
+    [0, -1],
+    [0, 1],
+    [-1, 0],
+    [1, 0],
+  ];
   for (let y = 0; y < inkH; y++) {
     const sy = minY + y;
     for (let x = 0; x < inkW; x++) {
       const sx = minX + x;
       const center = srcGray[sy * w0 + sx];
       let minN = center;
-      for (let dy = -1; dy <= 1; dy++) {
+      for (const [dx, dy] of crossOffsets) {
+        const nx = sx + dx;
         const ny = sy + dy;
-        if (ny < 0 || ny >= h0) continue;
-        for (let dx = -1; dx <= 1; dx++) {
-          const nx = sx + dx;
-          if (nx < 0 || nx >= w0) continue;
+        if (nx >= 0 && nx < w0 && ny >= 0 && ny < h0) {
           const v = srcGray[ny * w0 + nx];
           if (v < minN) minN = v;
         }
       }
-      const outV = Math.min(center, Math.round(center * 0.25 + minN * 0.75));
+      const outV = Math.min(center, Math.round(center * 0.55 + minN * 0.45));
       const p = (y * inkW + x) * 4;
       dImg.data[p] = outV;
       dImg.data[p + 1] = outV;

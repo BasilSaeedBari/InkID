@@ -10,6 +10,7 @@ export const HEUSER_DEFAULT_TEMPLATE = {
   pageAspectRatio: 0.707,
   orientation: "portrait",
   idPattern: "^\\d{10}$",
+  idPrefix: "202",
   createdAt: "2026-12-17T00:00:00.000Z",
   updatedAt: "2026-12-17T00:00:00.000Z",
   anchorPatch: null, // Optional grayscale patch captured from a reference scan

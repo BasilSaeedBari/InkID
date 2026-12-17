@@ -132,12 +132,29 @@ async function ensureRecognizer() {
     const progWrap = document.getElementById("modelProgressWrap");
     progWrap.classList.remove("hidden");
     try {
+      const fileProgress = new Map();
+      let maxOverallPct = 0;
       await state.recognizer.load((p) => {
-        const pct = Math.round(p.progress || 0);
+        if (p.file && p.total > 0) {
+          fileProgress.set(p.file, { loaded: p.loaded || 0, total: p.total });
+        }
+        let overallPct = Math.round(p.progress || 0);
+        if (fileProgress.size > 0) {
+          let sumLoaded = 0;
+          let sumTotal = 0;
+          for (const entry of fileProgress.values()) {
+            sumLoaded += entry.loaded;
+            sumTotal += entry.total;
+          }
+          if (sumTotal > 0) {
+            overallPct = Math.round((sumLoaded / sumTotal) * 100);
+          }
+        }
+        maxOverallPct = Math.max(maxOverallPct, Math.min(99, overallPct));
         document.getElementById("modelProgressFile").textContent = `${p.status}: ${p.file}`;
-        document.getElementById("modelProgressPct").textContent = `${pct}%`;
-        document.getElementById("modelProgressBar").style.width = `${pct}%`;
-        setModelStatus("loading", `OCR: ${pct}%`);
+        document.getElementById("modelProgressPct").textContent = `${maxOverallPct}%`;
+        document.getElementById("modelProgressBar").style.width = `${maxOverallPct}%`;
+        setModelStatus("loading", `OCR: ${maxOverallPct}%`);
       });
       setModelStatus("ready", "OCR: Ready (WASM)");
       progWrap.classList.add("hidden");
