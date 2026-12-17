@@ -65,14 +65,13 @@ function cleanHorizontalBorders(rowCanvas, insetPct) {
     if (hCov[y] >= 0.4) yBot = y;
   }
 
-  // Erase any continuous horizontal border rows (including 1px anti-aliased neighbors)
+  // Erase only true continuous horizontal border rows (>= 48% dark coverage)
+  // so digits touching near the top/bottom border are not clipped.
   const eraseRow = new Uint8Array(h);
   for (let y = 0; y < h; y++) {
-    if ((y < topBandEnd || y >= botBandStart) && hCov[y] >= 0.4) {
+    if ((y < topBandEnd || y >= botBandStart) && hCov[y] >= 0.48) {
       eraseRow[y] = 1;
-      if (y > 0 && hCov[y - 1] >= 0.22) eraseRow[y - 1] = 1;
-      if (y + 1 < h && hCov[y + 1] >= 0.22) eraseRow[y + 1] = 1;
-    } else if (hCov[y] >= 0.55) {
+    } else if (hCov[y] >= 0.6) {
       eraseRow[y] = 1;
     }
   }
@@ -91,10 +90,7 @@ function cleanHorizontalBorders(rowCanvas, insetPct) {
 
   const fallbackInset = Math.min(Math.max(1, Math.floor(h * (Math.min(insetPct, 6) / 100))), 3);
   let yStart = yTop >= 0 ? yTop + 1 : fallbackInset;
-  if (yTop >= 0 && yStart < h && eraseRow[yStart]) yStart++;
-
   let yEnd = yBot >= 0 ? yBot : h - fallbackInset;
-  if (yBot >= 0 && yEnd > 0 && eraseRow[yEnd - 1]) yEnd--;
 
   if (yEnd - yStart < 8) {
     yStart = fallbackInset;
@@ -241,6 +237,65 @@ function eraseResidualVerticalLines(cellCanvas) {
 }
 
 /**
+ * Stitch a subset of sliced comb cells into a clean white-padded horizontal strip for TrOCR.
+ */
+export function stitchCombCells(cells) {
+  let lastNonBlank = -1;
+  for (let i = cells.length - 1; i >= 0; i--) {
+    if (!cells[i].isBlank) {
+      lastNonBlank = i;
+      break;
+    }
+  }
+
+  const targetH = 56;
+  const gapPx = 8;
+  const margin = 12;
+  const activeCount = lastNonBlank + 1;
+
+  const stitched = document.createElement("canvas");
+  if (activeCount <= 0) {
+    stitched.width = 64;
+    stitched.height = targetH;
+    const ctx = stitched.getContext("2d");
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, stitched.width, stitched.height);
+  } else {
+    const scaledWidths = [];
+    let totalW = margin * 2 + (activeCount - 1) * gapPx;
+    for (let i = 0; i < activeCount; i++) {
+      const c = cells[i].processedCanvas;
+      const w = cells[i].isBlank
+        ? Math.round(targetH * 0.45)
+        : Math.max(18, Math.round((c.width / Math.max(1, c.height)) * (targetH - 12)));
+      scaledWidths.push(w);
+      totalW += w;
+    }
+
+    stitched.width = totalW;
+    stitched.height = targetH;
+    const ctx = stitched.getContext("2d");
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, stitched.width, stitched.height);
+
+    let cursorX = margin;
+    for (let i = 0; i < activeCount; i++) {
+      const w = scaledWidths[i];
+      if (!cells[i].isBlank && cells[i].processedCanvas) {
+        ctx.drawImage(cells[i].processedCanvas, cursorX, 6, w, targetH - 12);
+      }
+      cursorX += w + gapPx;
+    }
+  }
+
+  return {
+    canvas: stitched,
+    dataUrl: stitched.toDataURL("image/png"),
+    allBlank: lastNonBlank === -1,
+  };
+}
+
+/**
  * Slice a comb-box row (such as the 10-cell Student ID or 15-cell Name box) into N cells,
  * detect & remove horizontal/vertical printed comb borders via projections, detect blank and
  * dash-placeholder cells, and build a clean border-free stitched canvas for TrOCR line recognition.
@@ -317,60 +372,14 @@ export function sliceCombCells(rowCanvas, cellCount, insetPct = 12) {
 
   // Stitch non-blank cells (up to last non-blank) into a clean grid-free horizontal strip
   // so TrOCR sees crisp spaced handwriting without vertical box lines.
-  let lastNonBlank = -1;
-  for (let i = cells.length - 1; i >= 0; i--) {
-    if (!cells[i].isBlank) {
-      lastNonBlank = i;
-      break;
-    }
-  }
-
-  const targetH = 56;
-  const gapPx = 6;
-  const margin = 12;
-  const activeCount = lastNonBlank + 1;
-
-  const stitched = document.createElement("canvas");
-  if (activeCount <= 0) {
-    stitched.width = 64;
-    stitched.height = targetH;
-    const ctx = stitched.getContext("2d");
-    ctx.fillStyle = "#ffffff";
-    ctx.fillRect(0, 0, stitched.width, stitched.height);
-  } else {
-    const scaledWidths = [];
-    let totalW = margin * 2 + (activeCount - 1) * gapPx;
-    for (let i = 0; i < activeCount; i++) {
-      const c = cells[i].processedCanvas;
-      const w = cells[i].isBlank
-        ? Math.round(targetH * 0.45)
-        : Math.max(18, Math.round((c.width / Math.max(1, c.height)) * (targetH - 12)));
-      scaledWidths.push(w);
-      totalW += w;
-    }
-
-    stitched.width = totalW;
-    stitched.height = targetH;
-    const ctx = stitched.getContext("2d");
-    ctx.fillStyle = "#ffffff";
-    ctx.fillRect(0, 0, stitched.width, stitched.height);
-
-    let cursorX = margin;
-    for (let i = 0; i < activeCount; i++) {
-      const w = scaledWidths[i];
-      if (!cells[i].isBlank) {
-        ctx.drawImage(cells[i].processedCanvas, cursorX, 6, w, targetH - 12);
-      }
-      cursorX += w + gapPx;
-    }
-  }
+  const stitchedRes = stitchCombCells(cells);
 
   return {
     cells,
-    stitchedCanvas: stitched,
-    stitchedDataUrl: stitched.toDataURL("image/png"),
+    stitchedCanvas: stitchedRes.canvas,
+    stitchedDataUrl: stitchedRes.dataUrl,
     nonBlankCount: cells.filter((c) => !c.isBlank).length,
-    allBlank: lastNonBlank === -1,
+    allBlank: stitchedRes.allBlank,
     isPlaceholderDash,
   };
 }

@@ -7,7 +7,7 @@ import {
   rect01ToPixels,
   canvasToDataUrl,
 } from "../image/pipeline.js";
-import { sliceCombCells } from "../image/cells.js";
+import { sliceCombCells, stitchCombCells } from "../image/cells.js";
 import {
   buildOutputFilename,
   combineNameParts,
@@ -164,8 +164,10 @@ export async function processSingleDocument(doc, options) {
       const rawCrop = cropCanvas(rendered.canvas, pxRect);
       idResult.rawCropUrl = canvasToDataUrl(rawCrop.canvas);
 
+      let slicedCells = null;
       if (isComb) {
         const sliced = sliceCombCells(rawCrop.canvas, cellCount, idRegion.inset ?? 12);
+        slicedCells = sliced.cells;
         idResult.processedCropUrl = sliced.stitchedDataUrl;
         idResult.cellResults = sliced.cells.map((c) => ({
           index: c.index,
@@ -195,8 +197,36 @@ export async function processSingleDocument(doc, options) {
 
       idResult.normalised = normaliseStudentId(idResult.rawOcr, true);
 
-      // Populate per-cell badges, running per-cell OCR fallback if row OCR length mismatches
+      // If row OCR digit count mismatches non-blank cells, try 2-half split first (faster & more accurate for TrOCR)
       const nonBlankCells = idResult.cellResults.filter((c) => !c.isBlank);
+      if (
+        slicedCells &&
+        nonBlankCells.length >= 6 &&
+        idResult.normalised.length !== nonBlankCells.length &&
+        enableOcr &&
+        recognizer
+      ) {
+        const mid = Math.ceil(slicedCells.length / 2);
+        const leftStitch = stitchCombCells(slicedCells.slice(0, mid));
+        const rightStitch = stitchCombCells(slicedCells.slice(mid));
+        let halfDigits = "";
+        if (!leftStitch.allBlank) {
+          const lr = await recognizer.recognizeLine(leftStitch.dataUrl);
+          idResult.elapsedMs += lr.elapsedMs || 0;
+          halfDigits += normaliseStudentId(lr.text || "", true);
+        }
+        if (!rightStitch.allBlank) {
+          const rr = await recognizer.recognizeLine(rightStitch.dataUrl);
+          idResult.elapsedMs += rr.elapsedMs || 0;
+          halfDigits += normaliseStudentId(rr.text || "", true);
+        }
+        if (halfDigits.length > idResult.normalised.length) {
+          idResult.normalised = halfDigits;
+          idResult.warnings.push("Used two-half Student ID OCR split");
+        }
+      }
+
+      // If still mismatched, run per-cell fallback and keep whichever recovers more digits
       if (
         nonBlankCells.length > 0 &&
         idResult.normalised.length !== nonBlankCells.length &&
@@ -215,7 +245,6 @@ export async function processSingleDocument(doc, options) {
           idResult.normalised = perCellDigits;
           idResult.warnings.push("Used per-cell digit recognition fallback");
         } else if (idResult.normalised) {
-          // Row OCR captured more digits than per-cell TrOCR; keep row OCR and map onto cells
           let dIdx = 0;
           for (const cell of nonBlankCells) {
             if (dIdx < idResult.normalised.length) {
